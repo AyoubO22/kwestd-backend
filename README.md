@@ -6,7 +6,7 @@ The backend of [Kwestd](https://github.com/AyoubO22/Gameboxd), a Letterboxd for 
 
 `Java 21` `Spring Boot` `PostgreSQL + pgvector` `Kafka` `Redis` `Docker` `Prometheus + Grafana`
 
-The iOS app currently runs on a small PocketBase server. This is its replacement in progress: the app is **not connected to it yet** (see [What's missing](#whats-missing)).
+The iOS app runs on a small PocketBase server, which this one is meant to replace step by step. For now the two run side by side: PocketBase keeps the accounts and the social features, this backend provides the recommendations (see [Beside PocketBase](#beside-pocketbase) and [What's missing](#whats-missing)).
 
 ## How it works
 
@@ -95,9 +95,15 @@ KWESTD_LIMIT_REGISTER=100000 KWESTD_LIMIT_ACTIVITIES=1000000 docker compose up -
 docker run --rm --network host -v ./load:/load:ro grafana/k6 run /load/mix.js
 ```
 
+## Beside PocketBase
+
+Set `KWESTD_POCKETBASE_URL` and the accounts belong to PocketBase: sign-up and passwords are closed here. The app sends its PocketBase token to `POST /api/v1/auth/pocketbase`; this server asks PocketBase whose it is, then opens a 15-minute session under the same id. Nobody signs up twice and no password travels.
+
+Linked players are private to each other here, because blocks and the public/private switch stay in PocketBase. A player the app hasn't connected for 30 days is erased, which covers accounts deleted while this server was down.
+
 ## What's missing
 
-Before the iOS app can switch over:
+Before the iOS app can switch over completely:
 
 - moderation (offensive words, reports), which the current server has;
 - comments, online backups, Steam sign-in and the IGDB proxy;

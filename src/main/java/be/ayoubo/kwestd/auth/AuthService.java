@@ -26,11 +26,14 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AuthService {
 
     public record Tokens(String accessToken, String refreshToken, long expiresIn) {}
+
+    public record Access(UUID playerId, String accessToken, long expiresIn) {}
 
     private record Credentials(UUID id, String passwordHash) {}
 
@@ -42,19 +45,25 @@ public class AuthService {
     private final PasswordEncoder passwords;
     private final JwtEncoder jwt;
     private final KwestdProperties properties;
+    private final PocketBase pocketBase;
+    private final TransactionTemplate tx;
     private final SecureRandom random = new SecureRandom();
     private final String decoyHash;
 
-    AuthService(JdbcClient jdbc, PasswordEncoder passwords, JwtEncoder jwt, KwestdProperties properties) {
+    AuthService(JdbcClient jdbc, PasswordEncoder passwords, JwtEncoder jwt, KwestdProperties properties,
+                PocketBase pocketBase, TransactionTemplate tx) {
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.jwt = jwt;
         this.properties = properties;
+        this.pocketBase = pocketBase;
+        this.tx = tx;
         this.decoyHash = passwords.encode("decoy");
     }
 
     @Transactional
     public Tokens register(String email, String username, String password) {
+        requireOwnAccounts();
         String name = username.toLowerCase(Locale.ROOT);
         if (RESERVED.contains(name)) {
             throw ApiException.badRequest("reserved username");
@@ -72,6 +81,7 @@ public class AuthService {
 
     @Transactional
     public Tokens login(String email, String password) {
+        requireOwnAccounts();
         checkLength(password);
         Optional<Credentials> user = jdbc.sql("select id, password_hash from app_user where lower(email) = lower(?)")
                 .param(email).query(Credentials.class).optional();
@@ -81,6 +91,37 @@ public class AuthService {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "wrong email or password");
         }
         return issue(user.get().id(), UUID.randomUUID());
+    }
+
+    /**
+     * Opens a session for a player of the app's main server, under the same id. They stay private here:
+     * blocks and the public/private switch live on that server, so this one can't tell who may see them.
+     */
+    public Access link(String pocketBaseToken) {
+        PocketBase.Player player = pocketBase.whoIs(pocketBaseToken); // before the transaction: no connection is held meanwhile
+        tx.executeWithoutResult(status -> {
+            // That server decides who has a username. Someone still holding it here has since changed theirs.
+            jdbc.sql("""
+                    update app_user set username = 'old_' || left(replace(id::text, '-', ''), 16)
+                    where username = ? and id <> ? and linked_seen_at is not null""").params(player.username(), player.id()).update();
+            jdbc.sql("""
+                    insert into app_user (id, username, is_public, linked_seen_at) values (?, ?, false, now())
+                    on conflict (id) do update set username = excluded.username, linked_seen_at = now()""")
+                    .params(player.id(), player.username()).update();
+        });
+        return new Access(player.id(), accessToken(player.id()), properties.accessTokenTtl().toSeconds());
+    }
+
+    /** Covers accounts deleted on the main server while this one was down. The app sends its library again when it returns. */
+    @Transactional
+    public void deleteUnseenLinkedPlayers() {
+        jdbc.sql("delete from app_user where linked_seen_at < now() - interval '30 days'").update();
+    }
+
+    private void requireOwnAccounts() {
+        if (pocketBase.isConfigured()) {
+            throw ApiException.notFound("password sign-in");
+        }
     }
 
     /** Each refresh token works once. A second use means it leaked: everyone holding that family is signed out. */
@@ -116,18 +157,20 @@ public class AuthService {
         jdbc.sql("delete from refresh_token where expires_at < now()").update();
     }
 
-    private Tokens issue(UUID user, UUID family) {
+    private String accessToken(UUID user) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder().issuer(CryptoConfig.ISSUER).subject(user.toString())
                 .issuedAt(now).expiresAt(now.plus(properties.accessTokenTtl())).build();
-        String access = jwt.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+        return jwt.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+    }
 
+    private Tokens issue(UUID user, UUID family) {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String refresh = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         jdbc.sql("insert into refresh_token (token_hash, user_id, family_id, expires_at) values (?, ?, ?, ?)")
-                .params(sha256(refresh), user, family, now.plus(properties.refreshTokenTtl()).atOffset(ZoneOffset.UTC)).update();
-        return new Tokens(access, refresh, properties.accessTokenTtl().toSeconds());
+                .params(sha256(refresh), user, family, Instant.now().plus(properties.refreshTokenTtl()).atOffset(ZoneOffset.UTC)).update();
+        return new Tokens(accessToken(user), refresh, properties.accessTokenTtl().toSeconds());
     }
 
     // BCrypt ignores everything after 72 bytes.
