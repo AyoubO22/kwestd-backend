@@ -1,0 +1,8 @@
+# Batch jobs (import, evaluate, train): same jar, no web server, no messaging.
+spring:
+  main.web-application-type: none
+  kafka:
+    listener.auto-startup: false
+    admin.auto-create: false
+kwestd:
+  outbox.enabled: false
