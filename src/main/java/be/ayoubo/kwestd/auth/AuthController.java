@@ -29,6 +29,8 @@ class AuthController {
 
     record Refresh(@NotBlank @Size(max = 100) String refreshToken) {}
 
+    record PocketBaseSession(@NotBlank @Size(max = 2000) String token) {}
+
     private final AuthService auth;
     private final RateLimiter limiter;
     private final KwestdProperties.Limits limits;
@@ -50,6 +52,13 @@ class AuthController {
     Tokens login(@Valid @RequestBody Login body, HttpServletRequest request) {
         limiter.check("login", request.getRemoteAddr(), limits.loginPerHour());
         return auth.login(body.email(), body.password());
+    }
+
+    /** For the iOS app: trades its PocketBase token for a short session here. Ask again when it expires. */
+    @PostMapping("/pocketbase")
+    AuthService.Access link(@Valid @RequestBody PocketBaseSession body, HttpServletRequest request) {
+        limiter.check("link", request.getRemoteAddr(), limits.linkPerHour());
+        return auth.link(body.token());
     }
 
     @PostMapping("/refresh")

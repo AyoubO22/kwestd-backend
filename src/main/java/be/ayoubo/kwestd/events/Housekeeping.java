@@ -24,5 +24,6 @@ class Housekeeping {
         // Kept longer than Kafka's retention (7 days), or a replay could be applied twice.
         jdbc.sql("delete from processed_event where processed_at < now() - interval '30 days'").update();
         auth.deleteExpiredTokens();
+        auth.deleteUnseenLinkedPlayers();
     }
 }

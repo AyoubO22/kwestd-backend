@@ -10,9 +10,12 @@ services:
       KWESTD_DB_PASSWORD: ${KWESTD_DB_PASSWORD:?copy .env.example to .env first}
       KWESTD_REDIS_HOST: redis
       KWESTD_KAFKA: kafka:19092
+      KWESTD_POCKETBASE_URL: ${KWESTD_POCKETBASE_URL:-}
       KWESTD_LIMIT_REGISTER: ${KWESTD_LIMIT_REGISTER:-10}
       KWESTD_LIMIT_LOGIN: ${KWESTD_LIMIT_LOGIN:-30}
       KWESTD_LIMIT_ACTIVITIES: ${KWESTD_LIMIT_ACTIVITIES:-60}
+    # On Linux, lets the API reach a PocketBase running on the host.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: &ready
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

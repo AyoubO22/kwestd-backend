@@ -56,6 +56,11 @@ class AuthTest extends IntegrationTest {
     }
 
     @Test
+    void hasNoPocketBaseSignInUnlessConfigured() {
+        assertThat(status(null, POST, "/api/v1/auth/pocketbase", Map.of("token", "any"))).isEqualTo(404);
+    }
+
+    @Test
     void logoutEndsTheSession() {
         String token = register("ana").refreshToken();
         assertThat(status(null, POST, "/api/v1/auth/logout", Map.of("refresh_token", token))).isEqualTo(204);
